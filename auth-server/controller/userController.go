@@ -1,14 +1,17 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
+	"strings"
 	"time"
 
 	database "github.com/akgupta-47/auth-module/db"
 	"github.com/akgupta-47/auth-module/helpers"
 	"github.com/akgupta-47/auth-module/models"
+	"github.com/akgupta-47/auth-module/producer"
 	"github.com/go-playground/validator/v10"
 	"github.com/gofiber/fiber/v2"
 	"go.mongodb.org/mongo-driver/bson"
@@ -23,162 +26,159 @@ var validate = validator.New()
 // @Router = /test
 // @HttpMethod = GET
 // @Description = Test route to print user type from headers.
-// @param = None
-// @Return = JSON response with status OK.
-// @ErrorCodes = None
 func TestRoute(c *fiber.Ctx) error {
-	utype := c.Get("user_type")
+	utype := c.Locals("user_type")
 	fmt.Println(utype)
 	return c.Status(fiber.StatusOK).JSON(fiber.Map{})
 }
 
-// @Router = None
-// @HttpMethod = None
-// @Description = Hashes a password using bcrypt.
-// @param = [password, string, the password to hash]
-// @Return = [hashed_password, string, the hashed password]
-// @ErrorCodes = None
-func HashPassword(password string) string {
-	bytes, err := bcrypt.GenerateFromPassword([]byte(password), 14)
-	if err != nil {
-		log.Panic(err)
-	}
-	return string(bytes)
+// HashPassword hashes a password using bcrypt.
+func HashPassword(password string) (string, error) {
+	bytes, err := bcrypt.GenerateFromPassword([]byte(password), 12)
+	return string(bytes), err
 }
 
-// @Router = None
-// @HttpMethod = None
-// @Description = Verifies a password against a hashed password.
-// @param = [userPassword, string, the hashed password], [providedPassword, string, the plain text password]
-// @Return = [isValid, bool, whether the password is valid], [message, string, error message if invalid]
-// @ErrorCodes = None
-func VerifyPassword(userPassword string, providedPassword string) (bool, string) {
-	err := bcrypt.CompareHashAndPassword([]byte(providedPassword), []byte(userPassword))
-	check := true
-	msg := ""
-
-	if err != nil {
-		msg = "email or password incorrect!!"
-		check = false
-	}
-	return check, msg
+// VerifyPassword compares a plain password with the stored hash.
+func VerifyPassword(providedPassword string, hashedPassword string) bool {
+	return bcrypt.CompareHashAndPassword([]byte(hashedPassword), []byte(providedPassword)) == nil
 }
 
-// @Router = /signup
+func errJSON(c *fiber.Ctx, status int, msg string) error {
+	return c.Status(status).JSON(models.ErrorJson{Error: msg})
+}
+
+// issueSession signs tokens for the user, stores them and sets the auth cookie.
+func issueSession(c *fiber.Ctx, u *models.User) error {
+	token, refreshToken, err := helpers.GenerateAllTokens(*u.Email, *u.First_name, *u.Last_name, *u.User_type, u.User_id)
+	if err != nil {
+		return err
+	}
+	helpers.UpdateAllTokens(c, token, refreshToken, u.User_id)
+	helpers.SetAuthCookie(c, token)
+	return nil
+}
+
+// @Router = /users/signup
 // @HttpMethod = POST
-// @Description = Creates a new user in the database.
-// @param = [user_object, model, fields required to create a new user]
-// @Return = JSON response with the inserted user ID.
-// @ErrorCodes = 
-// - 400: Bad Request if validation fails or body parsing fails.
-// - 500: Internal Server Error if database insertion fails or email already exists.
+// @Description = Creates a USER or VENDOR, logs them in (sets the auth cookie)
+//
+//	and publishes `user.created` to Kafka.
+//
+// @ErrorCodes = 400 validation, 409 email taken, 500 database
 func Signup(c *fiber.Ctx) error {
 	var userCollection = database.GetUserCollection()
-	user := new(models.User)
+	req := new(models.SignupRequest)
 
-	if err := c.BodyParser(user); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorJson{Error: err.Error()})
+	if err := c.BodyParser(req); err != nil {
+		return errJSON(c, fiber.StatusBadRequest, "invalid request body")
+	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	if err := validate.Struct(req); err != nil {
+		return errJSON(c, fiber.StatusBadRequest, friendlyValidation(err))
 	}
 
-	validationErr := validate.Struct(user)
-	if validationErr != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorJson{Error: validationErr.Error()})
-	}
-
-	// count, err := userCollection.CountDocuments(c.Context(), bson.M{"email": user.Email})
-
-	count, err := userCollection.CountDocuments(c.Context(), bson.M{"email": user.Email})
+	count, err := userCollection.CountDocuments(c.Context(), bson.M{"email": req.Email})
 	if err != nil {
-		log.Panic(err)
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: "Error while counting the documents!!"})
+		return errJSON(c, fiber.StatusInternalServerError, "error while checking the email")
 	}
-	// fmt.Println(count)
 	if count > 0 {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: "Email already exists!!"})
+		return errJSON(c, fiber.StatusConflict, "an account with this email already exists")
 	}
-	// return nil
-	password := HashPassword(*user.Password)
-	user.Password = &password
 
-	user.Created_at, _ = time.Parse(time.RFC3339, time.Now().Format(time.RFC3339))
-	user.Updated_at, _ = time.Parse(time.RFC3339, time.Now().Format(time.RFC3339))
-	user.ID = primitive.NewObjectID()
+	hash, err := HashPassword(req.Password)
+	if err != nil {
+		return errJSON(c, fiber.StatusInternalServerError, "could not secure password")
+	}
+
+	now := time.Now().UTC()
+	user := &models.User{
+		ID:         primitive.NewObjectID(),
+		First_name: &req.First_name,
+		Last_name:  &req.Last_name,
+		Password:   &hash,
+		Email:      &req.Email,
+		Phone:      &req.Phone,
+		User_type:  &req.User_type,
+		Created_at: now,
+		Updated_at: now,
+	}
 	user.User_id = user.ID.Hex()
-	token, refreshToken, _ := helpers.GenerateAllTokens(*user.Email, *user.First_name, *user.Last_name, *user.User_type, user.User_id)
-	user.Token = &token
-	user.Refresh_token = &refreshToken
 
-	resultInsertionNumber, insertionErr := userCollection.InsertOne(c.Context(), user)
-	if insertionErr != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: "User Item was not created!!"})
+	if _, err := userCollection.InsertOne(c.Context(), user); err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return errJSON(c, fiber.StatusConflict, "an account with this email already exists")
+		}
+		return errJSON(c, fiber.StatusInternalServerError, "user was not created")
 	}
-	return c.Status(fiber.StatusOK).JSON(resultInsertionNumber)
+
+	if err := issueSession(c, user); err != nil {
+		return errJSON(c, fiber.StatusInternalServerError, "could not sign token")
+	}
+
+	producer.PublishUserCreated(user.User_id, req.Email, req.User_type)
+	return c.Status(fiber.StatusCreated).JSON(user)
 }
 
-// @Router = /login
+// @Router = /users/login
 // @HttpMethod = POST
-// @Description = Authenticates a user and generates tokens.
-// @param = [user_object, model, email and password required for login]
-// @Return = JSON response with user details and tokens.
-// @ErrorCodes = 
-// - 400: Bad Request if body parsing fails.
-// - 500: Internal Server Error if email or password is incorrect or user not found.
+// @Description = Checks email + password, sets the auth cookie, returns the user.
+// @ErrorCodes = 400 bad body, 401 wrong email or password
 func Login(c *fiber.Ctx) error {
 	var userCollection = database.GetUserCollection()
-	user := new(models.User)
+	req := new(models.LoginRequest)
+
+	if err := c.BodyParser(req); err != nil {
+		return errJSON(c, fiber.StatusBadRequest, "invalid request body")
+	}
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	if err := validate.Struct(req); err != nil {
+		return errJSON(c, fiber.StatusBadRequest, "email and password are required")
+	}
+
 	foundUser := new(models.User)
-
-	// while testing check what happens if empty email is sent
-	if err := c.BodyParser(user); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorJson{Error: err.Error()})
+	err := userCollection.FindOne(c.Context(), bson.M{"email": req.Email}).Decode(foundUser)
+	if err != nil || foundUser.Password == nil || !VerifyPassword(req.Password, *foundUser.Password) {
+		return errJSON(c, fiber.StatusUnauthorized, "email or password incorrect")
 	}
 
-	err := userCollection.FindOne(c.Context(), bson.M{"email": user.Email}).Decode(&foundUser)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: "email or password incorrect"})
+	if err := issueSession(c, foundUser); err != nil {
+		return errJSON(c, fiber.StatusInternalServerError, "could not sign token")
 	}
-
-	passwordIsValid, msg := VerifyPassword(*user.Password, *foundUser.Password)
-	if !passwordIsValid {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: msg})
-	}
-
-	if foundUser.Email == nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: "user not found!!"})
-	}
-	token, refreshToken, _ := helpers.GenerateAllTokens(*foundUser.Email, *foundUser.First_name, *foundUser.Last_name, *foundUser.User_type, foundUser.User_id)
-	helpers.UpdateAllTokens(c, token, refreshToken, foundUser.User_id)
-
-	err = userCollection.FindOne(c.Context(), bson.M{"user_id": foundUser.User_id}).Decode(&foundUser)
-	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: err.Error()})
-	}
-
-	cookie := fiber.Cookie{
-		Name:     "auth",
-		Value:    token,
-		HTTPOnly: true,
-	}
-
-	c.Cookie(&cookie)
-
 	return c.Status(fiber.StatusOK).JSON(foundUser)
+}
+
+// @Router = /users/logout
+// @HttpMethod = POST
+func Logout(c *fiber.Ctx) error {
+	helpers.ClearAuthCookie(c)
+	return c.JSON(fiber.Map{"message": "logged out"})
+}
+
+// @Router = /users/me
+// @HttpMethod = GET
+// @Description = The logged in user (the client cannot read the httpOnly cookie itself).
+func Me(c *fiber.Ctx) error {
+	var user models.User
+	uid, _ := c.Locals("uid").(string)
+	err := database.GetUserCollection().FindOne(c.Context(), bson.M{"user_id": uid}).Decode(&user)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		helpers.ClearAuthCookie(c)
+		return errJSON(c, fiber.StatusUnauthorized, "user no longer exists")
+	}
+	if err != nil {
+		return errJSON(c, fiber.StatusInternalServerError, err.Error())
+	}
+	return c.JSON(user)
 }
 
 // @Router = /users
 // @HttpMethod = GET
-// @Description = Retrieves a paginated list of users.
-// @param = 
-// - [recordPerPage, query, optional, number of records per page (default: 10)]
-// - [page, query, optional, page number (default: 1)]
-// @Return = JSON response with paginated user data and total count.
-// @ErrorCodes = 
-// - 400: Bad Request if user type is not ADMIN.
-// - 500: Internal Server Error if database query fails.
+// @Description = Retrieves a paginated list of users (ADMIN only).
+// @param = recordPerPage (default 10), page (default 1)
 func GetUsers(c *fiber.Ctx) error {
 	var userCollection = database.GetUserCollection()
 	if err := helpers.CheckUserType(c, "ADMIN"); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorJson{Error: err.Error()})
+		return errJSON(c, fiber.StatusForbidden, err.Error())
 	}
 
 	recordsPerPage, err := strconv.Atoi(c.Query("recordPerPage"))
@@ -192,12 +192,11 @@ func GetUsers(c *fiber.Ctx) error {
 	}
 
 	startIndex := (page - 1) * recordsPerPage
-	startIndex, err = strconv.Atoi(c.Query("startIndex"))
 
 	matchStage := bson.D{
 		{Key: "$match", Value: bson.D{}},
 	}
-	
+
 	groupStage := bson.D{
 		{Key: "$group", Value: bson.D{
 			{Key: "_id", Value: bson.D{{Key: "_id", Value: "null"}}},
@@ -205,7 +204,7 @@ func GetUsers(c *fiber.Ctx) error {
 			{Key: "data", Value: bson.D{{Key: "$push", Value: "$$ROOT"}}},
 		}},
 	}
-	
+
 	projectStage := bson.D{
 		{Key: "$project", Value: bson.D{
 			{Key: "_id", Value: 0},
@@ -215,45 +214,70 @@ func GetUsers(c *fiber.Ctx) error {
 			}},
 		}},
 	}
-	
 
 	result, err := userCollection.Aggregate(c.Context(), mongo.Pipeline{matchStage, groupStage, projectStage})
-
 	if err != nil {
-		c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: "error while listing user items"})
+		return errJSON(c, fiber.StatusInternalServerError, "error while listing user items")
 	}
 
 	var allusers []bson.M
 	if err = result.All(c.Context(), &allusers); err != nil {
-		log.Fatal(err)
+		log.Println(err)
+		return errJSON(c, fiber.StatusInternalServerError, "error while listing user items")
+	}
+	if len(allusers) == 0 {
+		return c.JSON(fiber.Map{"total_count": 0, "user_items": []interface{}{}})
 	}
 
+	// strip secrets from the raw documents
+	if items, ok := allusers[0]["user_items"].(bson.A); ok {
+		for _, it := range items {
+			if m, ok := it.(bson.M); ok {
+				delete(m, "password")
+				delete(m, "token")
+				delete(m, "refresh_token")
+			}
+		}
+	}
 	return c.Status(fiber.StatusOK).JSON(allusers[0])
 }
 
 // @Router = /users/{user_id}
 // @HttpMethod = GET
-// @Description = Retrieves a user by their user ID.
-// @param = [user_id, path, required, the ID of the user to retrieve]
-// @Return = JSON response with user data.
-// @ErrorCodes = 
-// - 400: Bad Request if user type does not match the user ID.
-// - 500: Internal Server Error if database query fails.
+// @Description = Retrieves a user by their user ID (themselves, or ADMIN).
 func GetUser(c *fiber.Ctx) error {
 	var userCollection = database.GetUserCollection()
 	userId := c.Params("user_id")
 
 	if err := helpers.MatchUserTypeToUid(c, userId); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(models.ErrorJson{Error: err.Error()})
+		return errJSON(c, fiber.StatusForbidden, err.Error())
 	}
 
 	var user models.User
-	query := bson.M{"user_id": userId}
-	err := userCollection.FindOne(c.Context(), query).Decode(&user)
-
+	err := userCollection.FindOne(c.Context(), bson.M{"user_id": userId}).Decode(&user)
 	if err != nil {
-		return c.Status(fiber.StatusInternalServerError).JSON(models.ErrorJson{Error: err.Error()})
+		return errJSON(c, fiber.StatusNotFound, "user not found")
 	}
 
 	return c.Status(fiber.StatusOK).JSON(user)
+}
+
+func friendlyValidation(err error) string {
+	var ve validator.ValidationErrors
+	if !errors.As(err, &ve) || len(ve) == 0 {
+		return err.Error()
+	}
+	f := ve[0]
+	field := strings.ToLower(strings.ReplaceAll(f.Field(), "_", " "))
+	switch f.Tag() {
+	case "required":
+		return field + " is required"
+	case "email":
+		return "enter a valid email"
+	case "min":
+		return field + " must be at least " + f.Param() + " characters"
+	case "oneof":
+		return field + " must be one of " + f.Param()
+	}
+	return "invalid " + field
 }

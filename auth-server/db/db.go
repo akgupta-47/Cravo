@@ -7,7 +7,6 @@ import (
 	"os"
 	"time"
 
-	"github.com/joho/godotenv"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
@@ -25,17 +24,19 @@ var Mgi MongoInstance
 
 // ConnectDB initializes the MongoDb connection
 func ConnectDB() error {
-	err := godotenv.Load(".env")
-	if err != nil {
-		log.Fatal("Error loading .env file")
-	}
 	mongoURI := os.Getenv("MONGODB_URL")
+	if mongoURI == "" {
+		return fmt.Errorf("MONGODB_URL is not set")
+	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	client, err := mongo.Connect(ctx, options.Client().ApplyURI(mongoURI))
 	if err != nil {
-		log.Fatal(err)
+		return err
+	}
+	if err := client.Ping(ctx, nil); err != nil {
+		return fmt.Errorf("mongo ping failed: %w", err)
 	}
 
 	CravoDB = client.Database(dbName)
@@ -43,6 +44,10 @@ func ConnectDB() error {
 	Mgi = MongoInstance{
 		Client: client,
 		Db:     CravoDB,
+	}
+
+	if err := CreateIndexes(CravoDB); err != nil {
+		log.Printf("index setup: %v", err)
 	}
 
 	fmt.Println("Database Connected!!")
@@ -74,7 +79,6 @@ func ConnectDB() error {
 // 	return false, nil
 // }
 
-
 func GetUserCollection() *mongo.Collection {
 	collection := Mgi.Db.Collection("user")
 	return collection
@@ -83,7 +87,7 @@ func GetUserCollection() *mongo.Collection {
 // func GetProfileCollection(db *mongo.Database) *mongo.Collection {
 // 	if db == nil {
 // 		// log.Fatal("Database connection is not initialized")
-		
+
 // 		return nil
 // 	}
 // 	fmt.Println(Mgi)
@@ -102,4 +106,3 @@ func GetUserCollection() *mongo.Collection {
 
 // 	return db.Collection(collectionName)
 // }
-

@@ -6,9 +6,12 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+// Authenticated user routes. The middleware is on the group, not the app,
+// so it no longer blocks every route registered after it.
 func UserRoutes(app *fiber.App) {
-	app.Use(middleware.Authenticate)
-	app.Get("/users", controller.GetUsers)
-	app.Get("/users/:user_id", controller.GetUser)
-	app.Get("/users/test", controller.TestRoute)
+	users := app.Group("/users", middleware.Authenticate)
+	users.Get("/me", controller.Me)
+	users.Get("/test", controller.TestRoute)
+	users.Get("/", controller.GetUsers)
+	users.Get("/:user_id", controller.GetUser)
 }

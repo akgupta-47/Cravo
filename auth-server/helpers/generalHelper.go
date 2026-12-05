@@ -7,7 +7,7 @@ import (
 )
 
 func IsSet(s *string) bool {
-    return s != nil && *s != ""
+	return s != nil && *s != ""
 }
 
 // Utility to build a BSON $set from a struct with non-nil fields
@@ -27,7 +27,7 @@ func BuildUpdateDocument(updateData interface{}) bson.M {
 	if v.Kind() != reflect.Struct {
 		return bson.M{} // or return an error
 	}
-	
+
 	t := v.Type()
 
 	set := bson.M{}
