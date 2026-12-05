@@ -1,4 +1,4 @@
-"""Elasticsearch product index.
+"""Elasticsearch / OpenSearch product index.
 
 The index uses an ngram analyzer (from the old reindex.py) so partial words
 match: "choc" finds "Dark Chocolate". Products live in an index named
@@ -11,7 +11,7 @@ back to Postgres and the app keeps working.
 
 from typing import Optional
 
-from database import get_es
+from database import get_es, search_engine
 from logger import logger
 
 ALIAS = "products"
@@ -85,7 +85,11 @@ def to_document(product) -> dict:
 
 def index_product(product) -> None:
     try:
-        get_es().index(index=ALIAS, id=product.id, document=to_document(product))
+        doc = to_document(product)
+        if search_engine() == "opensearch":
+            get_es().index(index=ALIAS, id=product.id, body=doc)
+        else:
+            get_es().index(index=ALIAS, id=product.id, document=doc)
     except Exception as e:
         logger.warning(f"Could not index product {product.id}: {e}")
 
@@ -103,9 +107,11 @@ def search(q: str, category: Optional[str] = None, size: int = 20) -> Optional[l
     ]
     filters = [{"term": {"category": category}}] if category else []
     try:
-        res = get_es().search(
-            index=ALIAS, query={"bool": {"must": must, "filter": filters}}, size=size
-        )
+        query = {"bool": {"must": must, "filter": filters}}
+        if search_engine() == "opensearch":
+            res = get_es().search(index=ALIAS, body={"query": query, "size": size})
+        else:
+            res = get_es().search(index=ALIAS, query=query, size=size)
         return [hit["_source"] for hit in res["hits"]["hits"]]
     except Exception as e:
         logger.warning(f"Search fell back to Postgres: {e}")

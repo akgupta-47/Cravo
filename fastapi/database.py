@@ -69,11 +69,24 @@ async def close_db():
     await async_engine.dispose()
 
 
-# ---------- Elasticsearch ----------
+# ---------- Elasticsearch / OpenSearch ----------
+
+def search_engine() -> str:
+    """"elasticsearch" (docker compose) or "opensearch" (AWS OpenSearch on Floci).
+
+    The elasticsearch-py 8 client refuses to talk to OpenSearch, so each
+    engine gets its own client.
+    """
+    return os.getenv("SEARCH_ENGINE", "elasticsearch").lower()
+
 
 @lru_cache
-def get_es() -> Elasticsearch:
+def get_es():
     url = os.getenv("ELASTIC_SEARCH_SERVER", "http://localhost:9200")
+    if search_engine() == "opensearch":
+        from opensearchpy import OpenSearch
+
+        return OpenSearch(hosts=[url], timeout=5)
     return Elasticsearch(url, request_timeout=5)
 
 
