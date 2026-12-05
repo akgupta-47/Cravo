@@ -64,24 +64,15 @@ async def new_order_feedback(
             rating_product=product.rating,
             feedback_product=product.feedback,
         )
-        for product in feedback.product_feedback
+        for product in feedback.product_feedback or []
     ]
 
-    async with db.begin():
-        logger.info("Committing feedback for order_id: %s", feedback.order_id)
-        await feedbackService.commit_new_feedback(db, new_feedback)
-        logger.info(
-            "Feedback committed successfully for order_id: %s", feedback.order_id
-        )
-
-        logger.info(
-            "Committing product feedback entries for order_id: %s", feedback.order_id
-        )
+    logger.info("Committing feedback for order_id: %s", feedback.order_id)
+    await feedbackService.commit_new_feedback(db, new_feedback)
+    if new_product_feedback:
         await feedbackService.commit_new_product_feedback(db, new_product_feedback)
-        logger.info(
-            "Product feedback committed successfully for order_id: %s",
-            feedback.order_id,
-        )
+    await db.commit()
+    logger.info("Feedback committed successfully for order_id: %s", feedback.order_id)
 
     feedback.product_feedback = [
         {
@@ -113,15 +104,7 @@ async def get_feedback_for_order(
 
     product_feedback = await feedbackService.get_product_feedback_by_id(db, id)
 
-    if not product_feedback:
-        logger.info("No product feedback was found")
-        raise AppError(
-            status_code=404,
-            component="Feedback Service",
-            message="feedback for products not found",
-        )
-
-    return prepareFeedbackSchema(feedback, product_feedback)
+    return prepareFeedbackSchema(request, feedback, product_feedback)
 
 
 # instead of using single ones lets just give the list only

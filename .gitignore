@@ -61,3 +61,8 @@ node-mongo/pnpm-lock.yaml
 Docker/.env
 
 *.env
+
+# test artefacts
+fastapi/tests/test.db
+.pytest_cache/
+__pycache__/

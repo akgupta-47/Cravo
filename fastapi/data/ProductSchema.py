@@ -2,14 +2,14 @@ from datetime import datetime
 from enum import Enum
 from typing import Optional, Union
 
-from pydantic import UUID4, BaseModel, Field
+from pydantic import UUID4, BaseModel, ConfigDict, Field
 
 
 class Category(str, Enum):
     FOOD = "FOOD"
     STATIONARY = "STATIONARY"
     ELECTRICAL = "ELECTRICAL"
-    PLUMBING = "PLUBING"
+    PLUMBING = "PLUMBING"
     ELECTRONICS = "ELECTRONICS"
     CLOTH = "CLOTH"
     BASIC = "BASIC"
@@ -17,9 +17,19 @@ class Category(str, Enum):
 
 class SubCategory(str, Enum):
     BASIC = "BASIC"
+    DAIRY = "DAIRY"
+    BAKERY = "BAKERY"
+    SNACKS = "SNACKS"
+    FRUITS = "FRUITS"
+    VEGETABLES = "VEGETABLES"
+    BEVERAGES = "BEVERAGES"
+    PERSONAL_CARE = "PERSONAL_CARE"
+    HOUSEHOLD = "HOUSEHOLD"
 
 
 class ProductBase(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     id: Optional[Union[str, UUID4]] = None
     family_id: Optional[str] = None
     image: Optional[str] = None
@@ -42,7 +52,9 @@ class ProductBase(BaseModel):
 
 
 class ProductESearch(BaseModel):
-    """Use this for updating existing product"""
+    """Lightweight product shape used for listings and search results."""
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: str
     family_id: Optional[str] = None

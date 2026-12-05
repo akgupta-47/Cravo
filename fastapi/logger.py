@@ -1,4 +1,5 @@
 import logging
+import os
 import sys
 
 # get logger
@@ -18,5 +19,4 @@ stream_handler.setFormatter(formatter)
 # add handler to logger
 logger.handlers = [stream_handler]
 
-logger.setLevel(logging.INFO)
-logger.setLevel(logging.ERROR)
+logger.setLevel(os.getenv("LOG_LEVEL", "INFO").upper())

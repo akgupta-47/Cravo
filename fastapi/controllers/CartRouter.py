@@ -1,169 +1,179 @@
-from datetime import datetime
-from fastapi import APIRouter, Request
-from utils.ExceptionWrapper import handle_request
-from utils.AppError import AppError
+"""Cart service.
 
-from proto.protobuf.cart_pb2 import Cart
+Carts live in Redis under `cart:<user_id>`, serialised with the protobuf
+message in protobuf/cart.proto (compiled into proto/protobuf/cart_pb2.py by
+`make compile`). The user always comes from the auth cookie, and names,
+prices and fees are always taken from the product table on the server, so a
+client can only choose *which* products and *how many*.
+"""
+
+from datetime import datetime, timezone
+
+from data.CartSchema import ApplyCoupon, SetItem
 from data.CartSchema import Cart as CartSchema
-from database import redis_client
+from database import get_db, get_redis
+from middleware.authMiddleware import SignedDetails, current_user
+from proto.protobuf.cart_pb2 import Cart
+from services import ProductService as productService
+from sqlalchemy.ext.asyncio import AsyncSession
+from utils.AppError import AppError
+from utils.ExceptionWrapper import handle_request
+from utils.Pricing import COUPONS, compute_fee
 
-# Define FastAPI router
+from fastapi import APIRouter, Depends, Request
+
 cart_router = APIRouter(prefix="/cart", tags=["Cart"])
 
+CART_TTL_SECONDS = 7 * 24 * 3600
 
-@cart_router.post("/add-to-cart")
-@handle_request
-async def save_cart(request: Request, cart: CartSchema):
 
-    current_time = datetime.utcnow()  # Get the current UTC time in ISO 8601 format
-    cart.created_at = (
-        cart.created_at or current_time
-    )  # Set `created_at` if not already provided
-    cart.updated_at = current_time
-    # Check if a cart already exists for the user
-    existing_cart_data = redis_client.get(cart.user_id)
-    # if existing_cart_data is None:
-    #     raise AppError(
-    #         status_code=404,
-    #         component="Cart Service",
-    #         message=f"Cart for user_id {cart.user_id} not found",
-    #     )
-    cart_proto = Cart()
+def _key(user_id: str) -> str:
+    return f"cart:{user_id}"
 
-    if existing_cart_data:
-        # Deserialize existing cart data
-        cart_proto.ParseFromString(existing_cart_data)
 
-        # Update quantities, add new items, or delete items
-        existing_items = {item.product_id: item for item in cart_proto.items}
-        for item in cart.items:
-            if item.product_id in existing_items:
-                if item.quantity == 0:
-                    # Remove item if quantity is 0
-                    del existing_items[item.product_id]
-                else:
-                    # Update item quantity
-                    existing_items[item.product_id].quantity = item.quantity
-                    existing_items[item.product_id].product_name = item.product_name
-                    existing_items[item.product_id].price = item.price
-            else:
-                if item.quantity > 0:
-                    # Add new item if quantity is greater than 0
-                    new_item = cart_proto.items.add()
-                    new_item.product_id = item.product_id
-                    new_item.product_name = item.product_name
-                    new_item.quantity = item.quantity
-                    new_item.price = item.price
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat()
 
-        # Rebuild the cart_proto items list
-        cart_proto.items.clear()
-        for item in existing_items.values():
-            cart_proto.items.add().CopyFrom(item)
 
-        # Update fee details
-        cart_proto.fee.total = cart.fee.total
-        cart_proto.fee.platform_fee = cart.fee.platform_fee
-        cart_proto.fee.surge = cart.fee.surge
-        cart_proto.fee.delivery = cart.fee.delivery
-        cart_proto.fee.tax = cart.fee.tax
-        cart_proto.fee.discount = cart.fee.discount
-        cart_proto.fee.final = cart.fee.final
-
-        # Update other cart fields
-        cart_proto.coupon = cart.coupon
-        cart_proto.status = cart.status
-        cart_proto.updated_at = cart.updated_at.isoformat()
+def load_cart(user_id: str) -> Cart:
+    raw = get_redis().get(_key(user_id))
+    cart = Cart()
+    if raw:
+        cart.ParseFromString(raw if isinstance(raw, bytes) else raw.encode("latin-1"))
     else:
-        # Create a new cart if none exists
-        cart_proto.user_id = cart.user_id
-        for item in cart.items:
-            if item.quantity > 0:  # Only add items with quantity > 0
-                item_proto = cart_proto.items.add()
-                item_proto.product_id = item.product_id
-                item_proto.product_name = item.product_name
-                item_proto.quantity = item.quantity
-                item_proto.price = item.price
-
-        # Set fee details
-        cart_proto.fee.total = cart.fee.total
-        cart_proto.fee.platform_fee = cart.fee.platform_fee
-        cart_proto.fee.surge = cart.fee.surge
-        cart_proto.fee.delivery = cart.fee.delivery
-        cart_proto.fee.tax = cart.fee.tax
-        cart_proto.fee.discount = cart.fee.discount
-        cart_proto.fee.final = cart.fee.final
-
-        # Set other cart fields
-        cart_proto.coupon = cart.coupon
-        cart_proto.status = cart.status
-        cart_proto.created_at = cart.created_at.isoformat()
-        cart_proto.updated_at = cart.updated_at.isoformat()
-
-    print(cart_proto)
-
-    # Store updated serialized data in Redis
-    if not redis_client.set(cart.user_id, cart_proto.SerializeToString()):
-        raise AppError(
-            status_code=500,
-            component="Cart Service",
-            message="Failed to save cart data to Redis",
-        )
-    return {"message": "Cart updated successfully"}
+        cart.user_id = user_id
+        cart.status = "active"
+        cart.created_at = _now()
+    return cart
 
 
-@cart_router.get("/{user_id}")
+def save_cart(cart: Cart) -> None:
+    cart.updated_at = _now()
+    ok = get_redis().set(_key(cart.user_id), cart.SerializeToString(), ex=CART_TTL_SECONDS)
+    if not ok:
+        raise AppError(status_code=500, component="Cart Service", message="Failed to save cart data to Redis")
+
+
+def recalculate(cart: Cart) -> None:
+    subtotal = sum(i.price * i.quantity for i in cart.items)
+    fee = compute_fee(subtotal, cart.coupon, cart.fee.surge)
+    for k, v in fee.items():
+        setattr(cart.fee, k, v)
+
+
+def to_schema(cart: Cart) -> CartSchema:
+    return CartSchema.model_validate(
+        {
+            "user_id": cart.user_id,
+            "items": [
+                {
+                    "product_id": i.product_id,
+                    "product_name": i.product_name,
+                    "quantity": i.quantity,
+                    "price": i.price,
+                }
+                for i in cart.items
+            ],
+            "fee": {
+                "total": cart.fee.total,
+                "platform_fee": cart.fee.platform_fee,
+                "surge": cart.fee.surge,
+                "delivery": cart.fee.delivery,
+                "tax": cart.fee.tax,
+                "discount": cart.fee.discount,
+                "final": cart.fee.final,
+            },
+            "coupon": cart.coupon,
+            "status": cart.status,
+            "created_at": datetime.fromisoformat(cart.created_at) if cart.created_at else None,
+            "updated_at": datetime.fromisoformat(cart.updated_at) if cart.updated_at else None,
+        }
+    )
+
+
+""" <-
+@Router = /cart
+@HttpMethod = GET
+@Description = the logged in user's cart (empty cart if none yet)
+-> """
+
+
+@cart_router.get("")
 @handle_request
-async def get_cart(request: Request, user_id: str) -> CartSchema:
-    # Retrieve serialized data from Redis
-    cart_data = redis_client.get(user_id)
-    if not cart_data:
-        raise AppError(
-            status_code=404,
-            component="Cart Service",
-            message=f"Cart for user_id {user_id} not found",
-        )
+async def get_cart(request: Request, user: SignedDetails = Depends(current_user)) -> CartSchema:
+    return to_schema(load_cart(user.uid))
 
-    if isinstance(cart_data, str):
-        cart_data = cart_data.encode("utf-8")
 
-    # Deserialize data using protobuf
-    cart_proto = Cart()
-    cart_proto.ParseFromString(cart_data)
+""" <-
+@Router = /cart/items
+@HttpMethod = PUT
+@Description = set the quantity of one product (0 removes it)
+-> """
 
-    # Convert protobuf object to dictionary
-    cart_dict = {
-        "user_id": cart_proto.user_id,
-        "items": [
-            {
-                "product_id": item.product_id,
-                "product_name": item.product_name,
-                "quantity": item.quantity,
-                "price": item.price,
-            }
-            for item in cart_proto.items
-        ],
-        "fee": {
-            "total": cart_proto.fee.total,
-            "platform_fee": cart_proto.fee.platform_fee,
-            "surge": cart_proto.fee.surge,
-            "delivery": cart_proto.fee.delivery,
-            "tax": cart_proto.fee.tax,
-            "discount": cart_proto.fee.discount,
-            "final": cart_proto.fee.final,
-        },
-        "coupon": cart_proto.coupon,
-        "status": cart_proto.status,
-        "created_at": (
-            datetime.fromisoformat(cart_proto.created_at)
-            if cart_proto.created_at
-            else None
-        ),
-        "updated_at": (
-            datetime.fromisoformat(cart_proto.updated_at)
-            if cart_proto.updated_at
-            else None
-        ),
-    }
 
-    cart_schema = CartSchema.model_validate(cart_dict)
-    return cart_schema
+@cart_router.put("/items")
+@handle_request
+async def set_item(
+    request: Request,
+    body: SetItem,
+    user: SignedDetails = Depends(current_user),
+    db: AsyncSession = Depends(get_db),
+) -> CartSchema:
+    cart = load_cart(user.uid)
+    items = {i.product_id: (i.product_name, i.price, i.quantity) for i in cart.items}
+
+    if body.quantity == 0:
+        items.pop(body.product_id, None)
+    else:
+        product = await productService.get_product_by_id(db, body.product_id)
+        if not product or product.status != productService.ACTIVE:
+            raise AppError(status_code=404, component="Cart Service", message="Product not found")
+        items[product.id] = (product.name, product.price, body.quantity)
+
+    del cart.items[:]
+    for product_id, (name, price, quantity) in items.items():
+        item = cart.items.add()
+        item.product_id = product_id
+        item.product_name = name
+        item.price = price
+        item.quantity = quantity
+
+    recalculate(cart)
+    save_cart(cart)
+    return to_schema(cart)
+
+
+""" <-
+@Router = /cart/coupon
+@HttpMethod = PUT
+@Description = apply or clear a coupon code
+-> """
+
+
+@cart_router.put("/coupon")
+@handle_request
+async def apply_coupon(
+    request: Request, body: ApplyCoupon, user: SignedDetails = Depends(current_user)
+) -> CartSchema:
+    cart = load_cart(user.uid)
+    code = body.coupon.strip().upper()
+    if code and code not in COUPONS:
+        raise AppError(status_code=400, component="Cart Service", message="Invalid coupon")
+    cart.coupon = code
+    recalculate(cart)
+    save_cart(cart)
+    return to_schema(cart)
+
+
+""" <-
+@Router = /cart
+@HttpMethod = DELETE
+@Description = empty the cart (the order service calls this after checkout)
+-> """
+
+
+@cart_router.delete("")
+@handle_request
+async def clear_cart(request: Request, user: SignedDetails = Depends(current_user)) -> dict:
+    get_redis().delete(_key(user.uid))
+    return {"message": "Cart cleared"}

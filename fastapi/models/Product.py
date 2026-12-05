@@ -1,27 +1,14 @@
-import enum
 
 # import enums as productEnums
+from data.ProductSchema import Category, SubCategory
 from database import Base
-from sqlalchemy import TIMESTAMP, Column, Double, Enum, String, text
+from sqlalchemy import TIMESTAMP, Column, Double, Enum, String, func
 
 """ <-
 @Parent = [Product]
 @Description = Database structure for all the product info storage
 -> """
 
-
-class Category(enum.Enum):
-    FOOD = "FOOD"
-    STATIONARY = "STATIONARY"
-    ELECTRICAL = "ELECTRICAL"
-    PLUMBING = "PLUBING"
-    ELECTRONICS = "ELECTRONICS"
-    CLOTH = "CLOTH"
-    BASIC = "BASIC"
-
-
-class SubCategory(enum.Enum):
-    BASIC = "BASIC"
 
 
 class Product(Base):
@@ -40,7 +27,7 @@ class Product(Base):
     family_id = Column(String, nullable=True)
 
     # Required Fields
-    image = Column(String, nullable=False)
+    image = Column(String, nullable=True)
     name = Column(String, nullable=False)
     country_of_origin = Column(String, nullable=False)
     fssai = Column(String, nullable=False)
@@ -66,4 +53,4 @@ class Product(Base):
 
     # Status and timestamps
     status = Column(String, nullable=True, server_default="1")
-    created_at = Column(TIMESTAMP(timezone=True), server_default=text("now()"))
+    created_at = Column(TIMESTAMP(timezone=True), server_default=func.now())

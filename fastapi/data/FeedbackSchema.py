@@ -18,9 +18,9 @@ class FeedbackSchema(BaseModel):
     rating_delivery: Optional[int] = None
     feedback_delivery: Optional[str] = None
     shop_id: str
-    agent_id: str
+    agent_id: Optional[str] = None
     order_id: str
-    product_feedback: Optional[List[Product]] = None
+    product_feedback: Optional[List[Product]] = []
 
     class Config:
         from_attributes = True

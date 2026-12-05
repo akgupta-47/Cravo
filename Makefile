@@ -3,7 +3,7 @@
 PROTO_DIR=protobuf
 OUT_DIR=fastapi/proto
 
-PROTOC=protoc
+PROTOC=protoc  # or: python -m grpc_tools.protoc
 PY_OUT_FLAG=--python_out=$(OUT_DIR)
 
 PROTO_FILES=$(wildcard $(PROTO_DIR)/*.proto)
@@ -15,7 +15,7 @@ compile:
 	@mkdir -p $(OUT_DIR)
 	@for file in $(PROTO_FILES); do \
 		echo "Compiling $$file..."; \
-		$(PROTOC) $(PY_OUT_FLAG) $$file; \
+		$(PROTOC) -I. $(PY_OUT_FLAG) $$file; \
 	done
 	@echo "Done."
 
