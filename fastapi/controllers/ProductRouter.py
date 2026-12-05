@@ -1,6 +1,3 @@
-import json
-import os
-
 import shortuuid
 from data import ProductSchema
 from database import ES, get_db
@@ -59,7 +56,7 @@ async def new_product(
     # create the feedback id on the object
     product_data.id = shortuuid.uuid()
 
-    if product_data.id == None:
+    if product_data.id is None:
         raise AppError(
             status_code=500,
             component="Product Service",
@@ -96,7 +93,7 @@ async def new_product(
 
 @product_router.post("/one/{id}")
 @handle_request
-async def new_product(
+async def get_product(
     request: Request, id: str, db: AsyncSession = Depends(get_db)
 ) -> ProductSchema.ProductBase:
 
@@ -115,7 +112,7 @@ async def new_product(
 
 @product_router.post("/subcategory/{subcategory}")
 @handle_request
-async def new_product(
+async def get_product_by_category(
     request: Request, subcategory: str, db: AsyncSession = Depends(get_db)
 ) -> ProductSchema.ProductESearch:
 
@@ -196,8 +193,6 @@ async def getAllProducts(request: Request, db: Session = Depends(get_db)):
 @param = [category, string, category of the product]
 -> """
 product_router.get("/all/category/{category}")
-
-
 @handle_request
 async def getAllProductsCategory(
     request: Request, category: str, db: Session = Depends(get_db)
@@ -213,8 +208,6 @@ async def getAllProductsCategory(
 @param = [subcategory, string, subcategory of the product]
 -> """
 product_router.get("/all/category/{category}/{subcategory}")
-
-
 @handle_request
 async def getAllProductsSubCategory(
     request: Request, category: str, subcategory: str, db: Session = Depends(get_db)
