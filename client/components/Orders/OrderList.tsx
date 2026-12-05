@@ -1,209 +1,75 @@
-"use client";
-import { Order } from "@/types/Order";
-import { ArrowDownIcon, CheckCircle } from "lucide-react";
-import { useState } from "react";
-import OrderDetail from "./OrderDetail";
+'use client';
+import { ChevronRight } from 'lucide-react';
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { Badge } from '@/components/ui/badge';
+import { orders, rupees } from '@/lib/api';
+import type { Order } from '@/types/Order';
+import ProductImage from '../Products/ProductImage';
 
-const initialOrders: Order[] = [
-  {
-    id: 1,
-    products: [    {
-      id: 1,
-      category: 'FRESH',
-      name: 'Fresh Bananas',
-      description: 'Fresh organic bananas',
-      price: '$2.99',
-      image: '/placeholder.svg?height=200&width=300',
-      unit: '1 kg',
-      quantity: 2,
-    },
-    {
-      id: 2,
-      category: 'FRESH',
-      name: 'Organic Apples',
-      description: 'Crisp organic red apples',
-      price: '$4.99',
-      image: '/placeholder.svg?height=200&width=300',
-      unit: '1 kg',
-      quantity: 2,
-    },
-    {
-      id: 3,
-      category: 'HOME',
-      name: 'Fresh Bread',
-      description: 'Freshly baked artisan bread',
-      price: '$3.49',
-      image: '/placeholder.svg?height=200&width=300',
-      unit: '1 kg',
-      quantity: 2,
-    }],
-    status: "Order Delivered",
-    date: "July 10, 2025, 10:30 AM",
-    total: "$49.99",
-  },
-  {
-    id: 2,
-    products: [    {
-      id: 1,
-      category: 'FRESH',
-      name: 'Fresh Bananas',
-      description: 'Fresh organic bananas',
-      price: '$2.99',
-      image: '/placeholder.svg?height=200&width=300',
-      unit: '1 kg',
-      quantity: 2,
-    },
-    {
-      id: 2,
-      category: 'FRESH',
-      name: 'Organic Apples',
-      description: 'Crisp organic red apples',
-      price: '$4.99',
-      image: '/placeholder.svg?height=200&width=300',
-      unit: '1 kg',
-      quantity: 2,
-    }],
-    status: "Order Pending",
-    date: "July 9, 2025, 2:15 PM",
-    total: "$29.99",
-  },
-  {
-    id: 3,
-    products: [    {
-      id: 1,
-      category: 'FRESH',
-      name: 'Fresh Bananas',
-      description: 'Fresh organic bananas',
-      price: '$2.99',
-      image: '/placeholder.svg?height=200&width=300',
-      unit: '1 kg',
-      quantity: 2,
-    }],
-    status: "Order Cancelled",
-    date: "July 8, 2025, 5:45 PM",
-    total: "$19.99",
-  },
-];
+const BADGE: Record<Order['status'], string> = {
+  BIDDING: 'bg-amber-100 text-amber-800',
+  ACCEPTED: 'bg-blue-100 text-blue-800',
+  PAID: 'bg-green-100 text-green-800',
+  CANCELLED: 'bg-gray-100 text-gray-600',
+};
+
+const LABEL: Record<Order['status'], string> = {
+  BIDDING: 'Waiting for bids',
+  ACCEPTED: 'Awaiting payment',
+  PAID: 'Paid',
+  CANCELLED: 'Cancelled',
+};
 
 export default function OrderList() {
-  const [orders, setOrders] = useState<Order[]>(initialOrders);
-  const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [list, setList] = useState<Order[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-  const loadMoreOrders = () => {
-    const additionalOrders: Order[] = [
-      {
-        id: 4,
-        products: [    {
-          id: 1,
-          category: 'FRESH',
-          name: 'Fresh Bananas',
-          description: 'Fresh organic bananas',
-          price: '$2.99',
-          image: '/placeholder.svg?height=200&width=300',
-        },
-        {
-          id: 2,
-          category: 'FRESH',
-          name: 'Organic Apples',
-          description: 'Crisp organic red apples',
-          price: '$4.99',
-          image: '/placeholder.svg?height=200&width=300',
-        }],
-        status: "Order Cancelled",
-        date: "July 8, 2025, 5:45 PM",
-        total: "$19.99",
-      }
-    ];
-    setOrders((prevOrders) => [...prevOrders, ...additionalOrders]);
-  };
-
-  const viewOrderDetails = (order: Order) => {
-    setSelectedOrder(order);
-  };
-
-  const goBackToOrders = () => {
-    setSelectedOrder(null);
-  };
+  useEffect(() => {
+    orders<Order[]>('/orders/user').then(setList).catch((e) => setError(e.message));
+  }, []);
 
   return (
     <>
-      {/* Conditionally Render Content */}
-      {selectedOrder ? (
-        <OrderDetail
-          selectedOrder={selectedOrder}
-          goBackToOrders={goBackToOrders}
-        />
-      ) : (
-        <>
-          {/* Orders Heading */}
-          <h2 className="text-xl font-semibold text-gray-800">Orders</h2>
-
-          {/* Order Cards */}
-          <div className="space-y-4 overflow-scroll">
-            {orders.map((order) => (
-              <div
-                key={order.id}
-                className="bg-gray-50 shadow rounded-lg p-4 flex flex-col space-y-4"
-              >
-                {/* Product Images */}
-                <div className="flex space-x-4">
-                  {order.products.map((product, index) => (
-                    <img
-                      key={index}
-                      src={product.image}
-                      alt={`Product ${index + 1}`}
-                      className="w-16 h-16 object-cover rounded-lg"
-                    />
-                  ))}
-                </div>
-
-                {/* Order Status */}
-                <div className="text-sm text-gray-600 flex items-center">
-                  {order.status}{" "}
-                  <CheckCircle className="ml-2 text-green-600" />
-                </div>
-
-                {/* Order Date and Time */}
-                <div className="text-sm text-gray-600">
-                  Placed at {order.date}
-                </div>
-
-                {/* Bottom Section */}
-                <div className="flex justify-between items-center">
-                  {/* Amount */}
-                  <div className="text-lg font-semibold text-gray-800">
-                    Total: {order.total}
-                  </div>
-
-                  {/* Buttons */}
-                  <div className="flex space-x-4">
-                    <button className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded text-sm">
-                      Rate Order
-                    </button>
-                    <button
-                      onClick={() => viewOrderDetails(order)}
-                      className="bg-blue-600 hover:bg-blue-700 text-white px-4 py-2 rounded text-sm"
-                    >
-                      View Order
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          {/* Load More Button */}
-          <div className="mt-4 flex justify-center">
-            <button
-              onClick={loadMoreOrders}
-              className="bg-gray-800 hover:bg-gray-900 text-white px-6 py-2 rounded text-sm"
-            >
-              Load More
-              <ArrowDownIcon className="inline ml-2 w-4 h-4" />
-            </button>
-          </div>
-        </>
+      <h2 className="text-xl font-semibold text-gray-800">Orders</h2>
+      {error && <p className="text-sm text-red-600">{error}</p>}
+      {list?.length === 0 && (
+        <p className="text-gray-500">
+          No orders yet. <Link href="/" className="text-green-700 underline">Start shopping</Link>
+        </p>
       )}
+      <div className="space-y-4 overflow-y-auto">
+        {list?.map((order) => (
+          <Link
+            key={order.id}
+            href={`/orders/${order.id}`}
+            className="bg-gray-50 hover:bg-gray-100 shadow-sm rounded-lg p-4 flex items-center gap-4"
+          >
+            <div className="flex -space-x-3">
+              {order.items.slice(0, 3).map((i) => (
+                <ProductImage
+                  key={i.product_id}
+                  name={i.product_name}
+                  className="w-12 h-12 rounded-lg border-2 border-white"
+                  size="text-2xl"
+                />
+              ))}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-gray-900">#{order.id.slice(0, 8)}</span>
+                <Badge className={BADGE[order.status]}>{LABEL[order.status]}</Badge>
+              </div>
+              <p className="text-sm text-gray-500 truncate">
+                {order.items.length} items · {new Date(order.created_at).toLocaleString('en-IN')}
+                {order.shop_name ? ` · ${order.shop_name}` : ''}
+              </p>
+            </div>
+            <span className="font-semibold tabular-nums">{rupees(order.total)}</span>
+            <ChevronRight className="w-5 h-5 text-gray-400" />
+          </Link>
+        ))}
+      </div>
     </>
   );
 }

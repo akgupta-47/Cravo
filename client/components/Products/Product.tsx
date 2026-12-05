@@ -1,40 +1,30 @@
-import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import Image from 'next/image';
-import { Product as ProductType } from '@/types/Product';
+import { rupees } from '@/lib/api';
+import type { Product as ProductType } from '@/types/Product';
+import QuantityControl from '../Cart/QuantityControl';
+import ProductImage from './ProductImage';
 
-export default function Product(props: { product: ProductType }) {
+const pretty = (s?: string | null) => (s ?? '').replace(/_/g, ' ').toLowerCase();
+
+export default function Product({ product }: { product: ProductType }) {
   return (
-    <div
-      key={props.product.id}
-      className="bg-white rounded-xl shadow-sm border hover:shadow-md transition-shadow"
-    >
-      <div className="aspect-square relative overflow-hidden rounded-t-xl">
-        <Image
-          src={props.product.image || '/placeholder.svg'}
-          alt={props.product.name}
-          fill
-          className="object-cover"
-        />
-        <Button className="absolute bottom-2 right-2 bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded">
-          <span className="hidden sm:inline">Add to Cart</span>
-          <span className="inline sm:hidden">Add +</span>
-        </Button>
-      </div>
-      <div className="p-4">
-        <Badge className={`text-xs font-medium mb-2`}>
-          {props.product.category}
+    <div className="bg-white rounded-xl shadow-sm border hover:shadow-md transition-shadow flex flex-col">
+      <ProductImage
+        image={product.image}
+        name={product.name}
+        subType={product.sub_type}
+        category={product.category}
+        className="aspect-square rounded-t-xl"
+      />
+      <div className="p-4 flex flex-col flex-1">
+        <Badge variant="secondary" className="text-xs font-medium mb-2 w-fit capitalize">
+          {pretty(product.sub_type === 'BASIC' ? product.category : product.sub_type)}
         </Badge>
-        <h3 className="font-semibold text-gray-900 mb-1">
-          {props.product.name}
-        </h3>
-        <p className="text-sm text-gray-600 mb-3">
-          {props.product.description}
-        </p>
-        <div className="flex items-center justify-between">
-          <span className="text-xl font-bold text-gray-900">
-            {props.product.price}
-          </span>
+        <h3 className="font-semibold text-gray-900 mb-1">{product.name}</h3>
+        <p className="text-sm text-gray-600 mb-3 line-clamp-2">{product.description}</p>
+        <div className="flex items-center justify-between mt-auto">
+          <span className="text-lg font-bold text-gray-900">{rupees(product.price)}</span>
+          <QuantityControl productId={product.id} compact />
         </div>
       </div>
     </div>

@@ -1,12 +1,11 @@
 "use client";
 import AccountSidebar from './AccountSidebar';
 import OrderList from '../Orders/OrderList';
-import { useSelector } from 'react-redux';
-import { RootState } from '@/redux/store';
+import { useAppSelector } from '@/redux/store';
 import Addresses from '../Address/Addresses';
 
 export default function Account() {
-    const selectedSection = useSelector((state: RootState) => state.accountSidebar.selectedSection);
+    const selectedSection = useAppSelector((state) => state.accountSidebar.selectedSection);
 
     const renderContent = () => {
         switch (selectedSection) {
@@ -26,9 +25,9 @@ export default function Account() {
       };
     
     return (
-      <div className="h-screen w-full flex bg-gray-100">
+      <div className="min-h-[80vh] w-full flex bg-gray-50 px-4">
         {/* Card Container */}
-        <div className="bg-white shadow-lg rounded-lg w-full max-w-5xl mx-auto flex h-full flex-row">
+        <div className="bg-white shadow-sm border rounded-xl w-full max-w-5xl mx-auto flex flex-row overflow-hidden">
           {/* Left Section (30%) */}
           <div className="w-1/3 bg-gray-50 border-r flex flex-col">
             <AccountSidebar />
