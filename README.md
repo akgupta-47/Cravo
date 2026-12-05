@@ -103,6 +103,16 @@ Mongo are published on 5433, 6380 and 27018 so they don't clash with copies
 installed on your machine. If any port is taken, set its variable in
 `Docker/.env` (see `Docker/.env.example`), e.g. `POSTGRES_HOST_PORT=5434`.
 
+**Testing alone?** Let simulated shops do the bidding:
+
+```bash
+python3 tools/shop_simulator.py                   # add --host <PUBLIC_HOST> if the stack runs elsewhere
+```
+
+It signs up three fake shops, bids on every new order a few seconds after it
+appears (always below the catalogue price), and once you accept and pay, moves
+the delivery to *delivered* one step every 10 seconds. Only needs Python 3.
+
 Useful extras:
 
 | | |
