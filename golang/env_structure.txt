@@ -1,17 +1,20 @@
 PORT=4000
+SECRET_KEY=            # same value as the auth-server, it signs the cookies
 
-MONGODB_URL=
+POSTGRES_USER=
+POSTGRES_PASSWORD=
+POSTGRES_HOST=
+POSTGRES_PORT=
+POSTGRES_DB=
+SSL_MODE=disable
 
-# MONGODB_URL=''
-
-SECRET_KEY=
-REDIS_PASSWORD=
-REDIS_PORT=
 REDIS_HOST=
+REDIS_PORT=
+REDIS_PASSWORD=
 
-POSTGRES_USER = 
-POSTGRES_PASSWORD = 
-POSTGRES_HOST = 
-POSTGRES_PORT = 
-POSTGRES_DB = 
-SSL_MODE = 
+CATALOG_URL=http://localhost:8000   # FastAPI, used to read and clear the cart
+CLIENT_URL=http://localhost:3000    # where Stripe sends the customer back
+CORS_ORIGINS=http://localhost:3000
+
+KAFKA_BROKERS=                      # e.g. localhost:29092; empty = events off
+STRIPE_SECRET_KEY=                  # sk_test_...; empty = mock payments

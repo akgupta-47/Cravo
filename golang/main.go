@@ -4,51 +4,55 @@ import (
 	"log"
 	"os"
 
-	"github.com/akgupta-47/go-service/controller"
 	database "github.com/akgupta-47/go-service/db"
+	"github.com/akgupta-47/go-service/events"
 	router "github.com/akgupta-47/go-service/router"
 	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
 	"github.com/gofiber/fiber/v2/middleware/logger"
-	"github.com/gofiber/websocket/v2"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+	"github.com/joho/godotenv"
 )
 
 func main() {
-	// if err := database.ConnectDB(); err != nil {
-	// 	log.Fatal(err)
-	// }
+	// local runs read .env; in docker the variables come from compose
+	if _, err := os.Stat(".env"); err == nil {
+		_ = godotenv.Load(".env")
+	}
 
 	if err := database.ConnectSqlDB(); err != nil {
 		log.Fatal(err)
 	}
-
 	if err := database.ConnectRedis(); err != nil {
 		log.Fatal(err)
 	}
+	events.Connect()
+	defer events.Close()
 
-	// var userCollection = db.GetUserCollection()
-	// fmt.Println(*userCollection)
 	port := os.Getenv("PORT")
-
 	if port == "" {
 		port = "8080"
 	}
 
-	app := fiber.New()
-	// Default middleware config
-	app.Use(logger.New())
+	allowed := os.Getenv("CORS_ORIGINS")
+	if allowed == "" {
+		allowed = "http://localhost:3000"
+	}
 
-	app.Get("/ws/bids", websocket.New(controller.WebSocketHandler))
-	app.Get("/api", func(c *fiber.Ctx) error {
-		return c.SendString("I'm a GET request!")
+	app := fiber.New()
+	app.Use(recover.New())
+	app.Use(logger.New())
+	app.Use(cors.New(cors.Config{
+		AllowOrigins:     allowed,
+		AllowCredentials: true,
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization",
+	}))
+
+	app.Get("/health", func(c *fiber.Ctx) error {
+		return c.JSON(fiber.Map{"status": "ok"})
 	})
 
-	// routes.AuthRoutes(app)
-	// routes.UserRoutes(app)
 	router.OrderRoutes(app)
 
-	// api := app.Group("/api/v1")
-	// api.Get("/all", producer.CreateComment)
-
-	// routes.FRouter(app)
 	log.Fatal(app.Listen(":" + port))
 }

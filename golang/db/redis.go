@@ -14,7 +14,6 @@ var (
 	Ctx         = context.Background()
 )
 
-
 // ConnectRedis initializes a Redis client
 func ConnectRedis() error {
 
@@ -24,18 +23,18 @@ func ConnectRedis() error {
 	address := fmt.Sprintf("%s:%s", host, port)
 
 	RedisClient = redis.NewClient(&redis.Options{
-		Addr:     address, // Default Redis address
-		Password: redis_password,               // No password (unless set in Redis config)
-		DB:       0,                // Use default database (change if needed)
+		Addr:     address,        // Default Redis address
+		Password: redis_password, // No password (unless set in Redis config)
+		DB:       0,              // Use default database (change if needed)
 	})
 
 	// Test connection
 	_, err := RedisClient.Ping(Ctx).Result()
 	if err != nil {
-		log.Fatalf("❌ Failed to connect to Redis: %v", err)
+		log.Printf("❌ Failed to connect to Redis: %v", err)
 		return err
 	}
 
-	fmt.Println("✅ Connected to Redis on localhost:6379")
+	fmt.Printf("✅ Connected to Redis on %s\n", address)
 	return nil
 }

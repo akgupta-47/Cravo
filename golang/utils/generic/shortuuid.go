@@ -17,11 +17,16 @@ func NewShortUUID() ShortUUID {
 
 // Scan converts database value to ShortUUID (implements sql.Scanner)
 func (s *ShortUUID) Scan(value interface{}) error {
-	str, ok := value.(string)
-	if !ok {
+	switch v := value.(type) {
+	case string:
+		*s = ShortUUID(v)
+	case []byte:
+		*s = ShortUUID(string(v))
+	case nil:
+		*s = ""
+	default:
 		return errors.New("invalid ShortUUID format")
 	}
-	*s = ShortUUID(str)
 	return nil
 }
 
