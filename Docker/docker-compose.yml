@@ -11,7 +11,10 @@
 # the infra ports are only published for your own tools (psql, redis-cli...).
 # 5000 is avoided because macOS AirPlay Receiver listens on it.
 #
-# Every variable has a dev default, so no .env is required. Copy
+# Every variable has a dev default, so no .env is required. On another
+# machine (e.g. a home server) set PUBLIC_HOST to the address your browser
+# uses to reach it, like PUBLIC_HOST=192.168.1.50 or homeserver.local.
+# Copy
 # .env.example to .env to override (e.g. STRIPE_SECRET_KEY, Google sign in).
 
 x-shared-secret: &secret
@@ -176,11 +179,11 @@ services:
       PORT: "5000"
       MONGODB_URL: mongodb://${MONGO_INITDB_ROOT_USERNAME:-cravo}:${MONGO_INITDB_ROOT_PASSWORD:-cravo}@mongodb:27017/?authSource=admin
       KAFKA_BROKERS: kafka:9092
-      CORS_ORIGINS: ${CLIENT_URL:-http://localhost:3000}
-      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${CLIENT_URL:-http://${PUBLIC_HOST:-localhost}:${CLIENT_PORT:-3000}}
+      CLIENT_URL: ${CLIENT_URL:-http://${PUBLIC_HOST:-localhost}:${CLIENT_PORT:-3000}}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:5001/auth/google/callback}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://${PUBLIC_HOST:-localhost}:${AUTH_PORT:-5001}/auth/google/callback}
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:5000/health || exit 1"]
       interval: 10s
@@ -208,7 +211,7 @@ services:
       <<: [*secret, *pg, *redis]
       ELASTIC_SEARCH_SERVER: http://elasticsearch:9200
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      CORS_ORIGINS: ${CLIENT_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${CLIENT_URL:-http://${PUBLIC_HOST:-localhost}:${CLIENT_PORT:-3000}}
       SEED_DATA: "true"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
@@ -238,8 +241,8 @@ services:
       PORT: "4000"
       SSL_MODE: disable
       CATALOG_URL: http://fastapi-pg:8000
-      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
-      CORS_ORIGINS: ${CLIENT_URL:-http://localhost:3000}
+      CLIENT_URL: ${CLIENT_URL:-http://${PUBLIC_HOST:-localhost}:${CLIENT_PORT:-3000}}
+      CORS_ORIGINS: ${CLIENT_URL:-http://${PUBLIC_HOST:-localhost}:${CLIENT_PORT:-3000}}
       KAFKA_BROKERS: kafka:9092
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
     healthcheck:
@@ -259,9 +262,9 @@ services:
       - "${CLIENT_PORT:-3000}:3000"
     environment:
       # the browser calls these, so they are host URLs, not container names
-      NEXT_PUBLIC_AUTH_URL: http://localhost:${AUTH_PORT:-5001}
-      NEXT_PUBLIC_CATALOG_URL: http://localhost:${CATALOG_PORT:-8000}
-      NEXT_PUBLIC_ORDERS_URL: http://localhost:${ORDERS_PORT:-8080}
+      NEXT_PUBLIC_AUTH_URL: http://${PUBLIC_HOST:-localhost}:${AUTH_PORT:-5001}
+      NEXT_PUBLIC_CATALOG_URL: http://${PUBLIC_HOST:-localhost}:${CATALOG_PORT:-8000}
+      NEXT_PUBLIC_ORDERS_URL: http://${PUBLIC_HOST:-localhost}:${ORDERS_PORT:-8080}
     depends_on:
       auth-service:
         condition: service_healthy

@@ -121,6 +121,19 @@ override (Stripe test key, Google OAuth, passwords), copy
 > tables in the same Postgres database. Run `docker compose down -v` once so
 > the services can create the new schema.
 
+### Running on another machine (e.g. a home server)
+
+Set the address your browser uses to reach it, then start as usual:
+
+```bash
+echo "PUBLIC_HOST=192.168.1.50" >> Docker/.env   # or homeserver.local, or a Tailscale name
+cd Docker && docker compose up -d --build
+```
+
+The client, API URLs and CORS all follow `PUBLIC_HOST`. Open ports 3000,
+5001, 8000 and 8080 to your LAN. Set a real `SECRET_KEY` and passwords in
+`Docker/.env` too.
+
 ### Running a service on its own
 
 Each service reads a `.env` in its folder (see `env_structure.txt`):
