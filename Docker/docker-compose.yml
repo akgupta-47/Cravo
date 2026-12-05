@@ -1,31 +1,62 @@
-# version: '3.8'
+# Cravo local stack.
+#
+#   docker compose up --build            # everything
+#   docker compose --profile ui up       # + Kibana on :5601
+#
+# Host ports
+#   3000 client (Next.js)        5000 auth-service (Go, Mongo)
+#   8000 fastapi-pg (catalog)    8080 go-service (orders + bidding)
+#   5432 postgres  6379 redis  27017 mongo  9200 elasticsearch  29092 kafka
+#
+# Every variable has a dev default, so no .env is required. Copy
+# .env.example to .env to override (e.g. STRIPE_SECRET_KEY, Google sign in).
+
+x-shared-secret: &secret
+  SECRET_KEY: ${SECRET_KEY:-change-me-local-dev-secret}
+
+x-postgres-env: &pg
+  POSTGRES_HOST: postgres
+  POSTGRES_PORT: "5432"
+  POSTGRES_USER: ${POSTGRES_USER:-cravo}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cravo}
+  POSTGRES_DB: ${POSTGRES_DB:-cravo_db}
+
+x-redis-env: &redis
+  REDIS_HOST: redis
+  REDIS_PORT: "6379"
+  REDIS_PASSWORD: ${REDIS_PASSWORD:-cravo-redis}
+
 services:
+  # ---------- infrastructure ----------
+
   zookeeper:
-    image: confluentinc/cp-zookeeper:latest
+    image: confluentinc/cp-zookeeper:7.6.1
     environment:
       ZOOKEEPER_CLIENT_PORT: 2181
       ZOOKEEPER_TICK_TIME: 2000
-    ports:
-      - 22181:2181
-    profiles:
-    - kafka
+    networks: [cravo]
 
-  
   kafka:
-    image: confluentinc/cp-kafka:latest
-    depends_on:
-      - zookeeper
+    # pinned: cp-kafka 8.x is KRaft-only and no longer runs with ZooKeeper
+    image: confluentinc/cp-kafka:7.6.1
+    depends_on: [zookeeper]
     ports:
-      - 29092:29092
+      - "29092:29092"
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
+      # containers use kafka:9092, tools on your machine use localhost:29092
       KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,PLAINTEXT_HOST://localhost:29092
       KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
       KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
-    profiles:
-      - kafka
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "kafka-broker-api-versions --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+    networks: [cravo]
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.17.3
@@ -34,194 +65,211 @@ services:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - ES_JAVA_OPTS=-Xms512m -Xmx512m
-      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
     volumes:
       - esdata1:/usr/share/elasticsearch/data
     ports:
-      - 9200:9200
-    networks:
-      - elastic
+      - "9200:9200"
     healthcheck:
-      test: curl -s http://localhost:9200 | grep -q "cluster_name"
+      test: ["CMD-SHELL", "curl -s http://localhost:9200 | grep -q cluster_name"]
       interval: 10s
       timeout: 5s
-      retries: 10
-    profiles:
-      - elastic
-
+      retries: 18
+    networks: [cravo]
 
   kibana:
     image: docker.elastic.co/kibana/kibana:8.17.3
     container_name: kibana01
     ports:
-      - 5601:5601
+      - "5601:5601"
     environment:
       - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
-    networks:
-      - elastic
     depends_on:
       elasticsearch:
         condition: service_healthy
-    profiles:
-      - elastic
+    profiles: [ui]
+    networks: [cravo]
 
   postgres:
     image: postgres:14
     container_name: pg01
     environment:
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER:-cravo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cravo}
+      POSTGRES_DB: ${POSTGRES_DB:-cravo_db}
     ports:
-      - 3000:5432
+      - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-    networks:
-      - app
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d cravo_db"]
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
-      retries: 5
-
-  fastapi-pg:
-    image: cravo-fastapi
-    build:
-      context: ../fastapi
-      dockerfile: ../fastapi/Dockerfile
-    container_name: fastapi-app
-    ports:
-      - 8000:8000
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      POSTGRES_HOST: ${POSTGRES_HOST}
-      POSTGRES_PORT: ${POSTGRES_PORT}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_DB: ${POSTGRES_DB}
-      ELASTIC_SEARCH_SERVER: http://localhost:9200
-    networks:
-      - app
-      - elastic
-    # env_file:
-    #   - .env
+      retries: 10
+    networks: [cravo]
 
   redis:
     image: redis:7
     container_name: redis01
     ports:
-      - "${REDIS_PORT}:${REDIS_PORT}"
+      - "6379:6379"
     volumes:
       - redisdata:/data
-    command: [
-      "redis-server", 
-      "--save", "60", "1", 
-      "--loglevel", "warning",
-      "--maxmemory", "100mb", 
-      "--maxmemory-policy", "allkeys-lru",
-      "--requirepass", "${REDIS_PASSWORD}"
-    ]
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
-    networks:
-      - app
+    command:
+      - redis-server
+      - --save
+      - "60"
+      - "1"
+      - --loglevel
+      - warning
+      - --maxmemory
+      - 100mb
+      - --maxmemory-policy
+      # carts and live bids must not be evicted for being idle
+      - volatile-lru
+      - --requirepass
+      - ${REDIS_PASSWORD:-cravo-redis}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
+      test: ["CMD-SHELL", "redis-cli -a \"$${REDIS_PASSWORD}\" ping | grep -q PONG"]
+      interval: 5s
       timeout: 5s
-      retries: 5
+      retries: 10
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-cravo-redis}
+    networks: [cravo]
 
   mongodb:
     image: mongo:6.0
     container_name: mongo-db
     ports:
-      - 27017:27017
+      - "27017:27017"
     environment:
-      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME}
-      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD}
-      MONGO_INITDB_DATABASE: ${MONGO_INITDB_DATABASE}
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_INITDB_ROOT_USERNAME:-cravo}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_INITDB_ROOT_PASSWORD:-cravo}
     volumes:
       - mongodbdata:/data/db
-    networks:
-      - app
     healthcheck:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand({ ping: 1 })"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+    networks: [cravo]
 
-  go-service:
-    image: cravo-golang
-    build:
-      context: ../golang
-      dockerfile: ../golang/Dockerfile
-    container_name: cravo-go
-    depends_on:
-      postgres:
-          condition: service_healthy
-      mongodb:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    ports:
-      - "8080:4000"
-    networks:
-      - app
-    environment:
-      PORT: 4000
-      MONGODB_URL: ${MONGO_URL}
-      REDIS_PASSWORD: ${REDIS_PASSWORD}
-      REDIS_PORT: ${REDIS_PORT}
-      REDIS_HOST: ${REDIS_HOST}
-      SECRET_KEY: ${SECRET_KEY}
-      POSTGRES_USER: ${POSTGRES_USER}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-      POSTGRES_HOST: ${POSTGRES_HOST}
-      POSTGRES_PORT: ${POSTGRES_PORT}
-      POSTGRES_DB: ${POSTGRES_DB}
-      SSL_MODE: ${POSTGRES_SSL_MODE}
+  # ---------- services ----------
 
   auth-service:
     image: cravo-auth
     build:
       context: ../auth-server
-      dockerfile: ../auth-server/Dockerfile
     container_name: cravo-auth
     depends_on:
       mongodb:
         condition: service_healthy
+      kafka:
+        condition: service_healthy
     ports:
-      - "8080:5000"
-    networks:
-      - app
+      - "5000:5000"
     environment:
-      MONGODB_URL: ${MONGO_URL}
+      <<: *secret
+      PORT: "5000"
+      MONGODB_URL: mongodb://${MONGO_INITDB_ROOT_USERNAME:-cravo}:${MONGO_INITDB_ROOT_PASSWORD:-cravo}@mongodb:27017/?authSource=admin
+      KAFKA_BROKERS: kafka:9092
+      CORS_ORIGINS: ${CLIENT_URL:-http://localhost:3000}
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URL: ${GOOGLE_REDIRECT_URL:-http://localhost:5000/auth/google/callback}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:5000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [cravo]
+
+  fastapi-pg:
+    image: cravo-fastapi
+    build:
+      context: ../fastapi
+    container_name: fastapi-app
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    environment:
+      <<: [*secret, *pg, *redis]
+      ELASTIC_SEARCH_SERVER: http://elasticsearch:9200
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      CORS_ORIGINS: ${CLIENT_URL:-http://localhost:3000}
+      SEED_DATA: "true"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [cravo]
+
+  go-service:
+    image: cravo-golang
+    build:
+      context: ../golang
+    container_name: cravo-go
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+      fastapi-pg:
+        condition: service_healthy
+    ports:
+      - "8080:4000"
+    environment:
+      <<: [*secret, *pg, *redis]
+      PORT: "4000"
+      SSL_MODE: disable
+      CATALOG_URL: http://fastapi-pg:8000
+      CLIENT_URL: ${CLIENT_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${CLIENT_URL:-http://localhost:3000}
+      KAFKA_BROKERS: kafka:9092
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://localhost:4000/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [cravo]
 
   cravo-ui:
     image: cravo-ui
     build:
       context: ../client
-      dockerfile: ../client/Dockerfile
+      dockerfile: Dockerfile.dev
     container_name: cravo-ui
     ports:
       - "3000:3000"
+    environment:
+      # the browser calls these, so they are host URLs, not container names
+      NEXT_PUBLIC_AUTH_URL: http://localhost:5000
+      NEXT_PUBLIC_CATALOG_URL: http://localhost:8000
+      NEXT_PUBLIC_ORDERS_URL: http://localhost:8080
     depends_on:
+      auth-service:
+        condition: service_healthy
       fastapi-pg:
         condition: service_healthy
       go-service:
         condition: service_healthy
-      auth-service:
-        condition: service_healthy
-    networks:
-      - app
-      
+    networks: [cravo]
+
 networks:
-  elastic:
-    driver: bridge
-  app:
+  cravo:
     driver: bridge
 
 volumes:

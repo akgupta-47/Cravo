@@ -1,14 +1,22 @@
-# Stage 1: Install dependencies
+# Stage 1: Install dependencies (dev deps are needed to build)
 FROM node:20-alpine AS deps
 WORKDIR /app
-COPY package.json package-lock.json* ./
-RUN npm ci --omit=dev
+COPY package.json package-lock.json .npmrc ./
+RUN npm ci
 
 # Stage 2: Build the application
 FROM node:20-alpine AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+# NEXT_PUBLIC_* values are inlined into the bundle at build time
+ARG NEXT_PUBLIC_AUTH_URL=http://localhost:5000
+ARG NEXT_PUBLIC_CATALOG_URL=http://localhost:8000
+ARG NEXT_PUBLIC_ORDERS_URL=http://localhost:8080
+ENV NEXT_PUBLIC_AUTH_URL=$NEXT_PUBLIC_AUTH_URL \
+    NEXT_PUBLIC_CATALOG_URL=$NEXT_PUBLIC_CATALOG_URL \
+    NEXT_PUBLIC_ORDERS_URL=$NEXT_PUBLIC_ORDERS_URL \
+    NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
 # Stage 3: Production runtime
@@ -18,7 +26,7 @@ WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# Copy only production essentials
+# Copy only production essentials (output: 'standalone' in next.config.mjs)
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static

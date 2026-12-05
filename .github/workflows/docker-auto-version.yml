@@ -1,17 +1,26 @@
-# .github/workflows/docker-auto-version.yml
 name: Docker Build & Version Tag
+
+# On every push to master: bump VERSION (patch by default, or the
+# semver:major / semver:minor label of the merged PR), tag the commit and
+# push one image per service to Docker Hub.
+# Needs repo secrets DOCKER_USERNAME and DOCKER_PASSWORD (an access token).
 
 on:
   push:
-    branches:
-      - main
+    branches: [master]
+
+permissions:
+  contents: write
+  pull-requests: read
 
 jobs:
   version-and-push:
     runs-on: ubuntu-latest
+    # the bump commit below must not trigger another release
+    if: ${{ !contains(github.event.head_commit.message, '[skip release]') }}
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 0 # needed to create and push tags
 
@@ -20,52 +29,37 @@ jobs:
 
       - name: Determine and bump version
         id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           VERSION=$(cat VERSION)
           echo "Current version: $VERSION"
           IFS='.' read -r MAJOR MINOR PATCH <<< "$VERSION"
 
-          # Default bump type
-          BUMP_TYPE="patch"
-
-          # Get PR labels (if this was triggered by a PR)
-          LABELS=$(curl -s -H "Authorization: token ${{ secrets.GITHUB_TOKEN }}" \
-            "${{ github.event.pull_request._links.self.href }}/labels" | jq -r '.[].name')
+          # labels of the PR that produced this push (empty for direct pushes)
+          LABELS=$(gh api "repos/${{ github.repository }}/commits/${{ github.sha }}/pulls" \
+            --jq '.[0].labels[].name' 2>/dev/null || true)
 
           if echo "$LABELS" | grep -q "semver:major"; then
-            BUMP_TYPE="major"
+            MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
           elif echo "$LABELS" | grep -q "semver:minor"; then
-            BUMP_TYPE="minor"
-          fi
-
-          echo "Bump type: $BUMP_TYPE"
-
-          if [[ "$BUMP_TYPE" == "major" ]]; then
-            MAJOR=$((MAJOR + 1))
-            MINOR=0
-            PATCH=0
-          elif [[ "$BUMP_TYPE" == "minor" ]]; then
-            MINOR=$((MINOR + 1))
-            PATCH=0
+            MINOR=$((MINOR + 1)); PATCH=0
           else
             PATCH=$((PATCH + 1))
           fi
 
           NEW_VERSION="$MAJOR.$MINOR.$PATCH"
           echo "$NEW_VERSION" > VERSION
-
           echo "version=$NEW_VERSION" >> "$GITHUB_OUTPUT"
-
 
       - name: Commit and push updated version
         run: |
           git config user.name "github-actions"
           git config user.email "github-actions@github.com"
-
           git add VERSION
-          git commit -m "Bump version to ${{ steps.version.outputs.version }}"
+          git commit -m "Bump version to ${{ steps.version.outputs.version }} [skip release]"
           git tag -a "v${{ steps.version.outputs.version }}" -m "Release v${{ steps.version.outputs.version }}"
-          git push origin main --follow-tags
+          git push origin master --follow-tags
 
       - name: Log in to Docker Hub
         uses: docker/login-action@v3
@@ -73,12 +67,17 @@ jobs:
           username: ${{ secrets.DOCKER_USERNAME }}
           password: ${{ secrets.DOCKER_PASSWORD }}
 
-      - name: Build and Push Go Image
+      - name: Build and push images
+        env:
+          REPO: ${{ secrets.DOCKER_USERNAME }}
+          V: ${{ steps.version.outputs.version }}
         run: |
-          docker build -t youruser/go-service:${{ steps.version.outputs.version }} -f golang/Dockerfile ./golang
-          docker push youruser/go-service:${{ steps.version.outputs.version }}
-
-      - name: Build and Push FastAPI Image
-        run: |
-          docker build -t youruser/fastapi-service:${{ steps.version.outputs.version }} -f fastapi/Dockerfile ./fastapi
-          docker push youruser/fastapi-service:${{ steps.version.outputs.version }}
+          build() { # name, context, [dockerfile]
+            docker build -t "$REPO/cravo-$1:$V" -t "$REPO/cravo-$1:latest" -f "$2/${3:-Dockerfile}" "$2"
+            docker push "$REPO/cravo-$1:$V"
+            docker push "$REPO/cravo-$1:latest"
+          }
+          build orders golang
+          build auth auth-server
+          build catalog fastapi
+          build client client Dockerfile.production

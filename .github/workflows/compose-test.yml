@@ -1,21 +1,65 @@
-# .github/workflows/compose-integration.yml
 name: Docker Compose Integration Test
 
 on:
   pull_request:
-    branches: [main]
+    branches: [master]
+  workflow_dispatch:
 
 jobs:
   integration-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
-      - name: Run Docker Compose
-        run: docker compose -f Docker/docker-compose.yml up -d
+      - name: Build and start the stack
+        working-directory: Docker
+        run: docker compose up -d --build --wait --wait-timeout 600
 
-      - name: Wait and Test API
+      - name: Smoke test the happy path
         run: |
-          sleep 15
-          curl -f http://localhost:8000/health || exit 1
+          set -euo pipefail
+          curl -fsS http://localhost:5000/health
+          curl -fsS http://localhost:8000/health
+          curl -fsS http://localhost:8080/health
+          curl -fsS http://localhost:8000/products | grep -q "Toned Milk"
+
+          jar=$(mktemp)
+          email="ci-$RANDOM@example.com"
+          # customer signs up (cookie jar keeps the auth cookie), fills a cart, orders
+          curl -fsS -c "$jar" -H 'Content-Type: application/json' \
+            -d "{\"first_name\":\"Ci\",\"last_name\":\"User\",\"email\":\"$email\",\"phone\":\"9999999999\",\"password\":\"secret123\",\"user_type\":\"USER\"}" \
+            http://localhost:5000/users/signup
+          curl -fsS -b "$jar" -X PUT -H 'Content-Type: application/json' \
+            -d '{"product_id":"seedprod00000000000001","quantity":2}' http://localhost:8000/cart/items
+          order=$(curl -fsS -b "$jar" -H 'Content-Type: application/json' \
+            -d '{"address":"1 Test Street, Bengaluru"}' http://localhost:8080/orders)
+          order_id=$(echo "$order" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+          echo "order $order_id"
+
+          # a shop bids, the customer accepts and pays (mock mode)
+          shop=$(mktemp)
+          curl -fsS -c "$shop" -H 'Content-Type: application/json' \
+            -d "{\"first_name\":\"Ci\",\"last_name\":\"Shop\",\"email\":\"shop-$email\",\"phone\":\"9\",\"password\":\"secret123\",\"user_type\":\"VENDOR\"}" \
+            http://localhost:5000/users/signup
+          bid_id=$(curl -fsS -b "$shop" -H 'Content-Type: application/json' \
+            -d '{"amount":50,"eta_minutes":15}' http://localhost:8080/orders/$order_id/bids \
+            | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+          curl -fsS -b "$jar" -X POST http://localhost:8080/orders/$order_id/bids/$bid_id/accept
+          curl -fsS -b "$jar" -X POST http://localhost:8080/orders/$order_id/checkout
+          curl -fsS -b "$jar" -H 'Content-Type: application/json' \
+            -d "{\"session_id\":\"mock_$order_id\"}" http://localhost:8080/orders/$order_id/payment/confirm \
+            | grep -q '"PAID"'
+
+          # Kafka -> catalog service opens tracking
+          for i in $(seq 1 30); do
+            if curl -fsS -b "$jar" http://localhost:8000/track/$order_id; then exit 0; fi
+            sleep 2
+          done
+          echo "tracking was never created"; exit 1
+
+      - name: Logs on failure
+        if: failure()
+        working-directory: Docker
+        run: docker compose logs --tail 200

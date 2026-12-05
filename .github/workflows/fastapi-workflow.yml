@@ -1,15 +1,11 @@
-# .github/workflows/python-lint-test.yml
 name: Python Lint & Test
 
 on:
   push:
-    paths:
-      - 'fastapi/**'
-      - '.flake8'
+    branches: [master]
+    paths: ['fastapi/**', '.flake8', 'protobuf/**', '.github/workflows/fastapi-workflow.yml']
   pull_request:
-    paths:
-      - 'fastapi/**'
-      - '.flake8'
+    paths: ['fastapi/**', '.flake8', 'protobuf/**', '.github/workflows/fastapi-workflow.yml']
 
 jobs:
   lint-test:
@@ -19,24 +15,21 @@ jobs:
         working-directory: fastapi
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: 3.11
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: fastapi/requirements*.txt
 
-      - name: Install Deps
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt flake8 black pytest
+      - name: Install deps
+        run: pip install -r requirements-dev.txt
 
       - name: Run flake8
-        run: |
-          flake8 .
+        run: flake8 --config ../.flake8 .
 
-      # - name: Format check with black
-      #   run: black --check .
-
+      # tests use sqlite + fakeredis, no services needed
       - name: Run tests
-        run: pytest
+        run: pytest -q

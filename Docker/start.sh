@@ -1,3 +1,2 @@
 #!/bin/bash
-
-docker-compose up
+cd "$(dirname "$0")" && docker compose up --build "$@"
