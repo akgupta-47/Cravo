@@ -58,5 +58,8 @@ export const auth = <T>(path: string, init?: RequestInit & { json?: unknown }) =
 export const catalog = <T>(path: string, init?: RequestInit & { json?: unknown }) => api<T>(CATALOG_URL, path, init);
 export const orders = <T>(path: string, init?: RequestInit & { json?: unknown }) => api<T>(ORDERS_URL, path, init);
 
-export const rupees = (n: number | undefined | null) =>
-  `₹${(n ?? 0).toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+export const rupees = (n: number | undefined | null) => {
+  const v = Math.round((n ?? 0) * 100) / 100;
+  const paise = Number.isInteger(v) ? 0 : 2; // ₹56, but ₹198.80 not ₹198.8
+  return `₹${v.toLocaleString('en-IN', { minimumFractionDigits: paise, maximumFractionDigits: paise })}`;
+};
