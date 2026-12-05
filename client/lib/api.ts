@@ -1,6 +1,6 @@
 // One place for service URLs. All three are browser-facing, so they are
 // NEXT_PUBLIC_* and point at the ports compose publishes on localhost.
-export const AUTH_URL = process.env.NEXT_PUBLIC_AUTH_URL ?? 'http://localhost:5000';
+export const AUTH_URL = process.env.NEXT_PUBLIC_AUTH_URL ?? 'http://localhost:5001';
 export const CATALOG_URL = process.env.NEXT_PUBLIC_CATALOG_URL ?? 'http://localhost:8000';
 export const ORDERS_URL = process.env.NEXT_PUBLIC_ORDERS_URL ?? 'http://localhost:8080';
 

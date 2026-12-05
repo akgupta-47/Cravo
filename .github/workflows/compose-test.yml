@@ -20,7 +20,7 @@ jobs:
       - name: Smoke test the happy path
         run: |
           set -euo pipefail
-          curl -fsS http://localhost:5000/health
+          curl -fsS http://localhost:5001/health
           curl -fsS http://localhost:8000/health
           curl -fsS http://localhost:8080/health
           curl -fsS http://localhost:8000/products | grep -q "Toned Milk"
@@ -30,7 +30,7 @@ jobs:
           # customer signs up (cookie jar keeps the auth cookie), fills a cart, orders
           curl -fsS -c "$jar" -H 'Content-Type: application/json' \
             -d "{\"first_name\":\"Ci\",\"last_name\":\"User\",\"email\":\"$email\",\"phone\":\"9999999999\",\"password\":\"secret123\",\"user_type\":\"USER\"}" \
-            http://localhost:5000/users/signup
+            http://localhost:5001/users/signup
           curl -fsS -b "$jar" -X PUT -H 'Content-Type: application/json' \
             -d '{"product_id":"seedprod00000000000001","quantity":2}' http://localhost:8000/cart/items
           order=$(curl -fsS -b "$jar" -H 'Content-Type: application/json' \
@@ -42,7 +42,7 @@ jobs:
           shop=$(mktemp)
           curl -fsS -c "$shop" -H 'Content-Type: application/json' \
             -d "{\"first_name\":\"Ci\",\"last_name\":\"Shop\",\"email\":\"shop-$email\",\"phone\":\"9\",\"password\":\"secret123\",\"user_type\":\"VENDOR\"}" \
-            http://localhost:5000/users/signup
+            http://localhost:5001/users/signup
           bid_id=$(curl -fsS -b "$shop" -H 'Content-Type: application/json' \
             -d '{"amount":50,"eta_minutes":15}' http://localhost:8080/orders/$order_id/bids \
             | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')

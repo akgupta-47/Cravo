@@ -15,7 +15,7 @@ Kafka, protobuf, websockets, Next.js, Docker, Helm/Argo CD and Terraform.
 flowchart LR
   UI[client<br/>Next.js :3000]
 
-  subgraph auth[auth-service · Go :5000]
+  subgraph auth[auth-service · Go :5001]
     A[signup / login / Google<br/>addresses]
   end
   subgraph catalog[fastapi-pg · FastAPI :8000]
@@ -97,6 +97,11 @@ To try the bidding, use two browser windows (one of them private):
 2. Window B: **Sign up → I run a shop**. The order appears on the shop dashboard. Send a bid.
 3. Window A: the bid shows up live. Accept it, pay (mock), and watch the tracking.
 4. Window B: under *Orders you won*, move the delivery forward.
+
+Ports: client 3000, auth 5001, catalog 8000, orders 8080. Postgres, Redis and
+Mongo are published on 5433, 6380 and 27018 so they don't clash with copies
+installed on your machine. If any port is taken, set its variable in
+`Docker/.env` (see `Docker/.env.example`), e.g. `POSTGRES_HOST_PORT=5434`.
 
 Useful extras:
 

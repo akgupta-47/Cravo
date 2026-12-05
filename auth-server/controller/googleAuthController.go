@@ -30,14 +30,14 @@ import (
 //	                              and send the browser back to the client.
 //
 // Needs GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET and GOOGLE_REDIRECT_URL
-// (http://localhost:5000/auth/google/callback for local runs).
+// (http://localhost:5001/auth/google/callback for local runs).
 
 const stateCookie = "oauth_state"
 
 func googleConfig() *oauth2.Config {
 	redirect := os.Getenv("GOOGLE_REDIRECT_URL")
 	if redirect == "" {
-		redirect = "http://localhost:5000/auth/google/callback"
+		redirect = "http://localhost:5001/auth/google/callback"
 	}
 	return &oauth2.Config{
 		RedirectURL:  redirect,
