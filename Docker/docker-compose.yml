@@ -199,8 +199,6 @@ services:
       - app
     environment:
       MONGODB_URL: ${MONGO_URL}
-    profiles:
-      - golang
 
   cravo-ui:
     image: cravo-ui
